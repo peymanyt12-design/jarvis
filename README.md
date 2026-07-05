@@ -41,6 +41,7 @@ See `tests/test_svga_roundtrip.py`.
 | Particle systems: sparkles, snow, rain, fire, smoke, magic, golden, energy, lightning, bokeh | ✔ |
 | Baked effects: glow, shadow, neon, tint | ✔ |
 | AI layer separation (CV heuristics): background / glow / frame / foreground / particles / text / decorations | ✔ |
+| AI prompt-to-effect: type a sentence (EN/TR) → particles + motion + glow/shadow/neon/tint applied | ✔ |
 | Realtime preview: play/loop, frame-by-frame, zoom, pan, transparent/solid/project background | ✔ |
 | Export: SVGA v2, PNG sequence, GIF, MP4, WebM | ✔ |
 | Project save/load (`.sfsproj`, self-contained JSON) | ✔ |
@@ -51,6 +52,12 @@ See `tests/test_svga_roundtrip.py`.
 - **"AI"** layer separation and animation are **deterministic computer-vision /
   procedural** techniques (OpenCV + NumPy + math curves), not deep-learning models.
   They are real and produce editable output; they are not a neural network.
+- **AI prompt-to-effect** (`AI → Add Effects from Prompt…`, Ctrl+P): write a plain
+  sentence in English or Turkish and the app maps it to real effects. If
+  `OPENAI_API_KEY` is set it uses an LLM to plan the effects (constrained to the
+  supported set); otherwise a built-in bilingual keyword interpreter runs offline.
+  Both paths apply genuine keyframes / particle layers / baked bitmaps that export
+  to real SVGA v2.
 - **GPU:** the Qt preview uses the platform's accelerated painting; the compositor
   and effects run on CPU (Pillow/NumPy/OpenCV). There is no custom GPU shader engine.
 - Advanced timeline features listed in the original brief that are **not** yet built:

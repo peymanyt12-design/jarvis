@@ -154,6 +154,7 @@ class MainWindow(QMainWindow):
             m_particles.addAction(act)
 
         m_ai = mb.addMenu("&AI")
+        self._action(m_ai, "Add Effects from Prompt…", self.ai_prompt_effects, "Ctrl+P")
         self._action(m_ai, "Separate Selected Layer into Sub-layers", self.ai_separate)
 
     def _build_toolbar(self):
@@ -346,6 +347,37 @@ class MainWindow(QMainWindow):
         self.studio.project.add_layer(layer)
         self.studio.select_layer(layer.layer_id)
         self.studio.commit()
+
+    def ai_prompt_effects(self):
+        from svga_studio.ai.prompt_effects import apply_prompt
+        from svga_studio.ui.dialogs import PromptEffectDialog
+
+        dlg = PromptEffectDialog(self)
+        if not dlg.exec():
+            return
+        prompt = dlg.text()
+        if not prompt:
+            return
+        self.studio.snapshot()
+        try:
+            plan, log = apply_prompt(
+                self.studio.project, prompt, self.studio.selected_layer
+            )
+        except Exception as exc:  # pragma: no cover - UI feedback path
+            self.studio.undo()
+            QMessageBox.critical(self, "Prompt effects failed", str(exc))
+            return
+        if not log:
+            QMessageBox.information(
+                self, "AI Prompt",
+                "Couldn't match any known effect in that prompt.\n"
+                "Try words like: glow, pulse, snow, fire, golden, neon, rotate.",
+            )
+            return
+        self.studio.commit()
+        self.statusBar().showMessage(
+            f"AI ({plan.source}) applied: " + "; ".join(log)
+        )
 
     def ai_separate(self):
         layer = self.studio.selected_layer
