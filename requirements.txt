@@ -1,0 +1,8 @@
+PySide6>=6.6
+protobuf>=4.25
+Pillow>=10.0
+numpy>=1.26
+opencv-python-headless>=4.9
+imageio>=2.34
+imageio-ffmpeg>=0.5
+psd-tools>=1.9  # optional: only needed for PSD import
