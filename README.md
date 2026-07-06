@@ -54,10 +54,11 @@ See `tests/test_svga_roundtrip.py`.
   They are real and produce editable output; they are not a neural network.
 - **AI prompt-to-effect** (`AI → Add Effects from Prompt…`, Ctrl+P): write a plain
   sentence in English or Turkish and the app maps it to real effects. If
-  `OPENAI_API_KEY` is set it uses an LLM to plan the effects (constrained to the
+  `GEMINI_API_KEY` (Google Gemini, default model `gemini-2.5-flash`) or
+  `OPENAI_API_KEY` is set it uses that LLM to plan the effects (constrained to the
   supported set); otherwise a built-in bilingual keyword interpreter runs offline.
   Both paths apply genuine keyframes / particle layers / baked bitmaps that export
-  to real SVGA v2.
+  to real SVGA v2. Override the model with `SVGA_GEMINI_MODEL` / `SVGA_LLM_MODEL`.
 - **GPU:** the Qt preview uses the platform's accelerated painting; the compositor
   and effects run on CPU (Pillow/NumPy/OpenCV). There is no custom GPU shader engine.
 - Advanced timeline features listed in the original brief that are **not** yet built:

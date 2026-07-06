@@ -165,6 +165,47 @@ _LLM_SYSTEM = (
 
 
 def _llm_plan(prompt: str, *, timeout: float = 20.0) -> Optional[PromptPlan]:
+    """Try Gemini first (if a key is set), then OpenAI. Returns None if neither
+    is configured or the call fails (caller then falls back to keywords)."""
+    if os.environ.get("GEMINI_API_KEY"):
+        plan = _gemini_plan(prompt, timeout=timeout)
+        if plan is not None:
+            return plan
+    if os.environ.get("OPENAI_API_KEY"):
+        return _openai_plan(prompt, timeout=timeout)
+    return None
+
+
+def _gemini_plan(prompt: str, *, timeout: float = 20.0) -> Optional[PromptPlan]:
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        return None
+    model = os.environ.get("SVGA_GEMINI_MODEL", "gemini-2.5-flash")
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        f"?key={api_key}"
+    )
+    body = json.dumps({
+        "systemInstruction": {"parts": [{"text": _LLM_SYSTEM}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
+    }).encode()
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read())
+        content = payload["candidates"][0]["content"]["parts"][0]["text"]
+        data = json.loads(content)
+    except (urllib.error.URLError, KeyError, IndexError, ValueError, TimeoutError, OSError):
+        return None
+    plan = _plan_from_json(data)
+    plan.source = "gemini"
+    return plan
+
+
+def _openai_plan(prompt: str, *, timeout: float = 20.0) -> Optional[PromptPlan]:
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         return None
@@ -189,7 +230,9 @@ def _llm_plan(prompt: str, *, timeout: float = 20.0) -> Optional[PromptPlan]:
         data = json.loads(content)
     except (urllib.error.URLError, KeyError, ValueError, TimeoutError, OSError):
         return None
-    return _plan_from_json(data)
+    plan = _plan_from_json(data)
+    plan.source = "openai"
+    return plan
 
 
 def _plan_from_json(data: dict) -> PromptPlan:
