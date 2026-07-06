@@ -1,6 +1,7 @@
 """Main application window: menus, toolbar, transport, docks and wiring."""
 from __future__ import annotations
 
+import io
 import os
 from typing import Optional
 
@@ -31,6 +32,11 @@ from svga_studio.ui.panels import LayersPanel, PropertiesPanel
 from svga_studio.ui.preview import PreviewCanvas
 from svga_studio.ui.timeline import TimelineWidget
 
+DND_EXTS = (
+    importers.STATIC_EXTS | importers.ANIM_EXTS | importers.VIDEO_EXTS
+    | importers.PSD_EXTS | importers.SVGA_EXTS
+)
+
 IMPORT_FILTER = (
     "All supported (*.png *.jpg *.jpeg *.bmp *.tga *.gif *.webp *.apng "
     "*.mp4 *.mov *.webm *.mkv *.psd *.svga);;Images (*.png *.jpg *.jpeg *.bmp);;"
@@ -45,6 +51,8 @@ class MainWindow(QMainWindow):
         self.studio = studio or Studio(Project())
         self.setWindowTitle("SVGA Frame Studio")
         self.resize(1400, 860)
+        self.setAcceptDrops(True)
+        self._auto_analyze = True
 
         self.preview = PreviewCanvas(self.studio)
         self._build_central()
@@ -125,6 +133,7 @@ class MainWindow(QMainWindow):
         mb = self.menuBar()
         m_file = mb.addMenu("&File")
         self._action(m_file, "New Project", self.new_project, "Ctrl+N")
+        self._action(m_file, "New Avatar Frame (300×300)", self.new_avatar_frame, "Ctrl+Shift+N")
         self._action(m_file, "Open Project…", self.open_project, "Ctrl+O")
         self._action(m_file, "Save Project", self.save_project, "Ctrl+S")
         self._action(m_file, "Save Project As…", self.save_project_as, "Ctrl+Shift+S")
@@ -154,8 +163,19 @@ class MainWindow(QMainWindow):
             m_particles.addAction(act)
 
         m_ai = mb.addMenu("&AI")
+        self._action(m_ai, "Edit Frame with Prompt…", self.ai_prompt_edit, "Ctrl+E")
         self._action(m_ai, "Add Effects from Prompt…", self.ai_prompt_effects, "Ctrl+P")
+        m_ai.addSeparator()
+        self._action(m_ai, "Analyze Frame", self.ai_analyze)
+        self._action(m_ai, "Remove Background", self.ai_remove_background)
+        self._action(m_ai, "Fit to 300×300 Avatar Frame", self.ai_fit_avatar_frame)
         self._action(m_ai, "Separate Selected Layer into Sub-layers", self.ai_separate)
+        self._action(m_ai, "Revert AI Edits on Selected Layer", self.ai_revert_layer)
+        m_ai.addSeparator()
+        self.act_auto = QAction("Auto-analyze on import", self, checkable=True)
+        self.act_auto.setChecked(self._auto_analyze)
+        self.act_auto.toggled.connect(self._set_auto_analyze)
+        m_ai.addAction(self.act_auto)
 
     def _build_toolbar(self):
         tb = self.addToolBar("Main")
@@ -288,7 +308,13 @@ class MainWindow(QMainWindow):
             self.studio.project.fps = int(fps) or self.studio.project.fps
             self.studio.project.frame_count = max(self.studio.project.frame_count, count)
         else:
-            self._place_layer(result)
+            layer = result
+            if self.studio.project.original_image is None:
+                self.studio.project.original_image = layer.image_bytes
+            self.studio.project.log_operation("import", os.path.basename(path))
+            self._place_layer(layer)
+            if self._auto_analyze:
+                self._auto_analyze_layer(layer)
         self.studio.commit()
 
     def _place_layer(self, layer: Layer):
@@ -298,6 +324,87 @@ class MainWindow(QMainWindow):
             layer.tracks["y"].default = self.studio.project.height / 2.0
         self.studio.project.add_layer(layer)
         self.studio.select_layer(layer.layer_id)
+
+    # ------------------------------------------------------------ drag and drop
+    def dragEnterEvent(self, event):  # noqa: N802 (Qt override)
+        md = event.mimeData()
+        if md.hasUrls() and any(
+            os.path.splitext(u.toLocalFile())[1].lower() in DND_EXTS
+            for u in md.urls() if u.isLocalFile()
+        ):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):  # noqa: N802 (Qt override)
+        paths = [
+            u.toLocalFile() for u in event.mimeData().urls()
+            if u.isLocalFile()
+            and os.path.splitext(u.toLocalFile())[1].lower() in DND_EXTS
+        ]
+        if not paths:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        for path in paths:
+            self._import_single(path)
+
+    # ----------------------------------------------------------- auto analysis
+    def _replace_layer_with(self, layer: Layer, subs):
+        idx = next((i for i, l in enumerate(self.studio.project.layers)
+                    if l.layer_id == layer.layer_id), None)
+        self.studio.project.remove_layer(layer.layer_id)
+        for j, sub in enumerate(subs):
+            sub.tracks["x"].default = 0.0
+            sub.tracks["y"].default = 0.0
+            sub.tracks["anchor_x"].default = 0.0
+            sub.tracks["anchor_y"].default = 0.0
+            self.studio.project.add_layer(sub, None if idx is None else idx + j)
+        if subs:
+            self.studio.select_layer(subs[-1].layer_id)
+
+    def _auto_analyze_layer(self, layer: Layer):
+        from svga_studio.ai import background_removal, layer_separation
+        img = Image.open(io.BytesIO(layer.image_bytes)).convert("RGBA")
+        notes = []
+        if not background_removal.has_transparency(img):
+            try:
+                cut = background_removal.remove_background(img)
+                layer.preserve_original()
+                layer.image_bytes = self._png(cut)
+                layer.source_size = cut.size
+                img = cut
+                self.studio.project.log_operation("background_removal")
+                notes.append("removed background")
+            except Exception:  # pragma: no cover - defensive
+                pass
+        try:
+            subs = layer_separation.separate(img)
+        except Exception:  # pragma: no cover - defensive
+            subs = []
+        if len(subs) >= 2:
+            self._replace_layer_with(layer, subs)
+            self.studio.project.log_operation("layer_separation", f"{len(subs)} layers")
+            notes.append(f"separated into {len(subs)} layers ("
+                         + ", ".join(l.name for l in subs) + ")")
+        hole = None
+        try:
+            hole = layer_separation.detect_inner_hole(img)
+        except Exception:  # pragma: no cover - defensive
+            pass
+        if hole:
+            notes.append("detected avatar hole")
+        if notes:
+            self.statusBar().showMessage("Auto-analyze: " + "; ".join(notes))
+
+    @staticmethod
+    def _png(img: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        img.convert("RGBA").save(buf, "PNG")
+        return buf.getvalue()
+
+    def _set_auto_analyze(self, on: bool):
+        self._auto_analyze = bool(on)
 
     # ------------------------------------------------------------------ exports
     def _progress(self, done, total):
@@ -407,6 +514,137 @@ class MainWindow(QMainWindow):
             f"AI separated into {len(sub_layers)} layers: "
             + ", ".join(l.name for l in sub_layers)
         )
+
+    def new_avatar_frame(self):
+        from svga_studio.core.avatar_frame import new_avatar_frame_project
+        self.studio.load_project(new_avatar_frame_project())
+        self._refresh_all()
+        self.statusBar().showMessage("New 300×300 avatar frame (152×152 hole)")
+
+    def ai_prompt_edit(self):
+        from svga_studio.ai import prompt_edit
+        from svga_studio.ai.prompt_effects import apply_prompt
+        from svga_studio.ui.dialogs import PromptEditDialog
+
+        layer = self.studio.selected_layer
+        if not layer:
+            QMessageBox.information(self, "Edit Frame", "Select a layer to edit first.")
+            return
+        if layer.frame_images:
+            QMessageBox.information(
+                self, "Edit Frame", "Prompt editing works on still image layers.")
+            return
+        dlg = PromptEditDialog(self)
+        if not dlg.exec():
+            return
+        prompt = dlg.text()
+        if not prompt:
+            return
+        self.studio.snapshot()
+        self.statusBar().showMessage("Editing frame with AI…")
+        try:
+            source = prompt_edit.edit_layer(layer, prompt)
+        except Exception as exc:  # pragma: no cover - UI feedback path
+            self.studio.undo()
+            QMessageBox.critical(self, "Prompt edit failed", str(exc))
+            return
+        if source:
+            self.studio.project.log_operation("prompt_edit", prompt)
+            self.studio.commit()
+            self.statusBar().showMessage(f"AI edit [{source}]: {prompt}")
+            return
+        # No pixel edit matched -> treat it as an effect/animation request.
+        try:
+            plan, log = apply_prompt(self.studio.project, prompt, layer)
+        except Exception as exc:  # pragma: no cover - UI feedback path
+            self.studio.undo()
+            QMessageBox.critical(self, "Prompt edit failed", str(exc))
+            return
+        if not log:
+            self.studio.undo()
+            QMessageBox.information(
+                self, "AI Edit",
+                "Couldn't apply that edit. For recolours try e.g. \"make it gold\" "
+                "or \"blue into purple\"; set GEMINI_API_KEY for open-ended restyles.",
+            )
+            return
+        self.studio.project.log_operation("prompt_effects", prompt)
+        self.studio.commit()
+        self.statusBar().showMessage(f"AI ({plan.source}) applied: " + "; ".join(log))
+
+    def ai_revert_layer(self):
+        from svga_studio.ai import prompt_edit
+        layer = self.studio.selected_layer
+        if not layer:
+            QMessageBox.information(self, "Revert", "Select a layer first.")
+            return
+        self.studio.snapshot()
+        if prompt_edit.revert_layer(layer):
+            self.studio.commit()
+            self.statusBar().showMessage(f"Reverted AI edits on '{layer.name}'")
+        else:
+            self.studio.undo()
+            QMessageBox.information(self, "Revert", "This layer has no AI edits to revert.")
+
+    def ai_analyze(self):
+        from svga_studio.ai.layer_separation import analyze_frame
+        layer = self.studio.selected_layer
+        if not layer:
+            QMessageBox.information(self, "Analyze", "Select a layer first.")
+            return
+        img = Image.open(io.BytesIO(layer.image_bytes)).convert("RGBA")
+        report = analyze_frame(img)
+        hole = report["inner_hole"]
+        lines = [
+            f"Size: {report['size'][0]}×{report['size'][1]}",
+            f"Has background: {report['has_background']}",
+            f"Transparent: {report['transparent_ratio']*100:.1f}%",
+            "Inner avatar hole: " + (
+                f"yes (Ø≈{2*hole['radius']:.0f}px at "
+                f"{hole['cx']:.0f},{hole['cy']:.0f})" if hole else "not detected"),
+            "Detected: " + ", ".join(report["detected_layers"]),
+        ]
+        QMessageBox.information(self, "Frame Analysis", "\n".join(lines))
+
+    def ai_remove_background(self):
+        from svga_studio.ai import background_removal
+        layer = self.studio.selected_layer
+        if not layer or layer.frame_images:
+            QMessageBox.information(self, "Remove Background", "Select a still layer.")
+            return
+        img = Image.open(io.BytesIO(layer.image_bytes)).convert("RGBA")
+        self.studio.snapshot()
+        cut = background_removal.remove_background(img, force=True)
+        layer.preserve_original()
+        layer.image_bytes = self._png(cut)
+        layer.source_size = cut.size
+        self.studio.project.log_operation("background_removal")
+        self.studio.commit()
+        self.statusBar().showMessage(f"Removed background on '{layer.name}'")
+
+    def ai_fit_avatar_frame(self):
+        from svga_studio.core.avatar_frame import fit_to_frame
+        from svga_studio.core.model import AVATAR_FRAME_SIZE
+        layer = self.studio.selected_layer
+        if not layer or layer.frame_images:
+            QMessageBox.information(self, "Fit Avatar Frame", "Select a still layer.")
+            return
+        img = Image.open(io.BytesIO(layer.image_bytes)).convert("RGBA")
+        self.studio.snapshot()
+        fitted = fit_to_frame(img)
+        layer.preserve_original()
+        layer.image_bytes = self._png(fitted)
+        layer.source_size = fitted.size
+        layer.tracks["anchor_x"].default = fitted.size[0] / 2.0
+        layer.tracks["anchor_y"].default = fitted.size[1] / 2.0
+        layer.tracks["x"].default = AVATAR_FRAME_SIZE / 2.0
+        layer.tracks["y"].default = AVATAR_FRAME_SIZE / 2.0
+        self.studio.project.width = AVATAR_FRAME_SIZE
+        self.studio.project.height = AVATAR_FRAME_SIZE
+        self.studio.project.log_operation("fit_avatar_frame")
+        self.studio.commit()
+        self._refresh_all()
+        self.statusBar().showMessage("Fitted to 300×300 avatar frame")
 
     def project_settings(self):
         from svga_studio.ui.dialogs import ProjectSettingsDialog

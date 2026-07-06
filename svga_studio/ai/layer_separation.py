@@ -12,7 +12,7 @@ pixels, ready to be added to the timeline and animated independently.
 from __future__ import annotations
 
 import io
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -28,6 +28,7 @@ LAYER_ORDER = [
     "foreground",
     "particles",
     "text",
+    "logo",
 ]
 
 
@@ -41,10 +42,61 @@ def _layer_from_mask(name: str, rgba: np.ndarray, mask: np.ndarray) -> Layer:
     pil = Image.fromarray(out, "RGBA")
     buf = io.BytesIO()
     pil.save(buf, "PNG")
-    layer = Layer(name=name, image_bytes=buf.getvalue(), source_size=pil.size)
+    layer = Layer(name=name, image_bytes=buf.getvalue(), source_size=pil.size, role=name)
     layer.tracks["anchor_x"].default = pil.size[0] / 2.0
     layer.tracks["anchor_y"].default = pil.size[1] / 2.0
     return layer
+
+
+def detect_inner_hole(image: Image.Image) -> Optional[dict]:
+    """Detect a transparent/enclosed avatar hole around the image centre.
+
+    Returns ``{"cx","cy","radius","bbox"}`` (all pixel units) or ``None`` when
+    the centre is opaque (no hole).
+    """
+    rgba = _to_rgba(image)
+    h, w = rgba.shape[:2]
+    alpha = rgba[..., 3]
+    subject = alpha > 16
+    non_subject = (~subject).astype(np.uint8)
+
+    cx0, cy0 = w // 2, h // 2
+    if subject[cy0, cx0]:
+        return None  # centre is painted -> no hole
+    # Flood the centre-connected transparent region.
+    mask = np.zeros((h + 2, w + 2), np.uint8)
+    cv2.floodFill(non_subject.copy(), mask, (cx0, cy0), 0, 0, 0, 4 | (255 << 8) | cv2.FLOODFILL_MASK_ONLY)
+    hole = mask[1:-1, 1:-1] > 0
+    # Reject if it leaks to the border (that's background, not an enclosed hole).
+    if hole[0, :].any() or hole[-1, :].any() or hole[:, 0].any() or hole[:, -1].any():
+        return None
+    ys, xs = np.where(hole)
+    if xs.size == 0:
+        return None
+    x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+    dist = cv2.distanceTransform(hole.astype(np.uint8), cv2.DIST_L2, 5)
+    radius = float(dist.max())
+    return {
+        "cx": float(xs.mean()),
+        "cy": float(ys.mean()),
+        "radius": radius,
+        "bbox": (x0, y0, x1 - x0 + 1, y1 - y0 + 1),
+    }
+
+
+def analyze_frame(image: Image.Image) -> dict:
+    """Structured detection report for an imported frame (no pixel layers)."""
+    rgba = _to_rgba(image)
+    alpha = rgba[..., 3]
+    opaque = alpha > 16
+    layers = separate(image)
+    return {
+        "size": image.size,
+        "has_background": opaque.mean() > 0.98 or (~opaque).mean() > 0.02,
+        "transparent_ratio": float((alpha < 16).mean()),
+        "inner_hole": detect_inner_hole(image),
+        "detected_layers": [ly.role or ly.name for ly in layers],
+    }
 
 
 def separate(image: Image.Image, min_particle: int = 4, max_particle: int = 400) -> List[Layer]:
@@ -114,9 +166,20 @@ def separate(image: Image.Image, min_particle: int = 4, max_particle: int = 400)
         pass
     masks["text"] = (text & (subject.astype(np.uint8) * 255)).astype(np.uint8)
 
+    # --- Logo: colourful, medium-sized components off the decorative ring
+    # (e.g. a brand mark or emblem placed on the frame).
+    colourful = ((sat > 90) & subject & (~frame_ring)).astype(np.uint8)
+    num_l, labels_l, stats_l, _ = cv2.connectedComponentsWithStats(colourful, connectivity=8)
+    logo = np.zeros((h, w), np.uint8)
+    lo_area, hi_area = max_particle, int(0.05 * h * w)
+    for i in range(1, num_l):
+        if lo_area <= stats_l[i, cv2.CC_STAT_AREA] <= hi_area:
+            logo[labels_l == i] = 255
+    masks["logo"] = logo
+
     # --- Foreground: subject minus everything already claimed.
     claimed = np.zeros((h, w), bool)
-    for name in ("glow", "frame", "particles", "text"):
+    for name in ("glow", "frame", "particles", "text", "logo"):
         claimed |= masks[name] > 0
     foreground = subject & (~claimed)
     foreground = cv2.morphologyEx(

@@ -38,6 +38,10 @@ DEFAULTS: Dict[str, float] = {
     PROP_OPACITY: 1.0,
 }
 
+# Fixed avatar-frame geometry for voice-chat frames.
+AVATAR_FRAME_SIZE = 300   # outer frame, px
+AVATAR_HOLE_SIZE = 152    # inner transparent avatar hole, px
+
 
 @dataclass
 class Keyframe:
@@ -107,6 +111,17 @@ class Layer:
     # layer plays these images in sequence while still honouring the TRS/opacity
     # tracks below.
     frame_images: Optional[List[bytes]] = None
+    # Semantic role from AI analysis: background/glow/frame/avatar_hole/
+    # decorations/particles/text/logo/foreground. Empty for plain imports.
+    role: str = ""
+    # Pristine pixels captured the first time the layer is edited, so any AI
+    # edit (recolor/restyle/bg-removal) stays fully reversible.
+    original_image_bytes: Optional[bytes] = None
+
+    def preserve_original(self) -> None:
+        """Snapshot current pixels as the revertible original (once)."""
+        if self.original_image_bytes is None:
+            self.original_image_bytes = self.image_bytes
 
     def __post_init__(self) -> None:
         for name, default in DEFAULTS.items():
@@ -156,6 +171,14 @@ class Project:
     loop: bool = True
     layers: List[Layer] = field(default_factory=list)
     path: Optional[str] = None
+    # Non-destructive editing record. ``original_image`` is the untouched PNG the
+    # user first imported; ``history`` logs every AI operation (import, bg
+    # removal, separation, each prompt) so a reopened project restores exactly.
+    original_image: Optional[bytes] = None
+    history: List[dict] = field(default_factory=list)
+
+    def log_operation(self, kind: str, detail: str = "") -> None:
+        self.history.append({"kind": kind, "detail": detail})
 
     def add_layer(self, layer: Layer, index: Optional[int] = None) -> Layer:
         if index is None:

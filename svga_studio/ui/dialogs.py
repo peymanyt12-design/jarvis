@@ -83,3 +83,43 @@ class PromptEffectDialog(QDialog):
 
     def text(self) -> str:
         return self.prompt.toPlainText().strip()
+
+
+class PromptEditDialog(QDialog):
+    """Type an instruction; the app edits the frame's artwork (recolor/restyle)."""
+
+    EXAMPLES = (
+        "make the frame gold\n"
+        "turn the blue glow into purple\n"
+        "çerçeveyi altın yap\n"
+        "make everything cyberpunk\n"
+        "add sakura petals"
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Edit Frame with Prompt")
+        self.setMinimumWidth(440)
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("Describe how to change the selected frame (EN / Türkçe):"))
+        self.prompt = QPlainTextEdit()
+        self.prompt.setPlaceholderText(self.EXAMPLES)
+        self.prompt.setMinimumHeight(90)
+        v.addWidget(self.prompt)
+        hint = QLabel(
+            "Uses Gemini image editing when a key is set (restyle, replace, add "
+            "objects). Without it, deterministic recolouring runs (e.g. "
+            "\"make it gold\", \"blue -> purple\"). The original stays revertible."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#8a8c94;font-size:11px;")
+        v.addWidget(hint)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Apply")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        v.addWidget(buttons)
+
+    def text(self) -> str:
+        return self.prompt.toPlainText().strip()

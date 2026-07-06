@@ -36,6 +36,13 @@ See `tests/test_svga_roundtrip.py`.
 | Import: image sequence (multi-select) | ✔ |
 | Import: PSD (per-layer, requires `psd-tools`) | ✔ |
 | Import: existing SVGA (v1 zip + v2 protobuf), bakes back to editable tracks | ✔ |
+| Drag & drop import (image/anim/video/PSD/SVGA onto the window) | ✔ |
+| Auto-analyze on import: background removal + layer separation + hole detection | ✔ |
+| Automatic background removal (glow/shadow/anti-alias preserving, CV) | ✔ |
+| Inner avatar-hole + outer-frame + logo detection (`AI → Analyze Frame`) | ✔ |
+| 300×300 avatar frame template with fixed 152×152 centred hole | ✔ |
+| AI prompt-to-**edit** (recolor / restyle the artwork; Gemini image model) | ✔ |
+| Non-destructive: original image + prompt/op history stored in project; revertible | ✔ |
 | Timeline with keyframes: move / scale / rotate / opacity, easing + cubic bezier | ✔ |
 | Animation presets ("AI animation"): float, pulse, breathing, shake, rotate, swing, blink, wave, orbit, energy, shine | ✔ |
 | Particle systems: sparkles, snow, rain, fire, smoke, magic, golden, energy, lightning, bokeh | ✔ |
@@ -59,6 +66,19 @@ See `tests/test_svga_roundtrip.py`.
   supported set); otherwise a built-in bilingual keyword interpreter runs offline.
   Both paths apply genuine keyframes / particle layers / baked bitmaps that export
   to real SVGA v2. Override the model with `SVGA_GEMINI_MODEL` / `SVGA_LLM_MODEL`.
+- **AI prompt-to-edit** (`AI → Edit Frame with Prompt…`, Ctrl+E): changes the frame
+  artwork itself. With `GEMINI_API_KEY` set it sends the layer to Google's image
+  model (`gemini-2.5-flash-image`, override via `SVGA_GEMINI_IMAGE_MODEL`) for
+  open-ended restyles ("cyberpunk", "replace flowers with flames", "add
+  butterflies"). Without a key it performs deterministic HSV recolouring
+  ("make it gold", "blue → purple"). Edits are non-destructive — the pristine
+  image is kept and `AI → Revert AI Edits` restores it.
+- **Auto-analyze on import** (toggle in the AI menu): dropping/importing a flat
+  image runs background removal → CV layer separation → avatar-hole detection.
+  The untouched original and every operation are recorded in the project so a
+  reopened `.sfsproj` restores exactly.
+- **Avatar frames:** `File → New Avatar Frame (300×300)` and `AI → Fit to 300×300
+  Avatar Frame` enforce the fixed 300×300 outer / 152×152 centred-hole geometry.
 - **GPU:** the Qt preview uses the platform's accelerated painting; the compositor
   and effects run on CPU (Pillow/NumPy/OpenCV). There is no custom GPU shader engine.
 - Advanced timeline features listed in the original brief that are **not** yet built:

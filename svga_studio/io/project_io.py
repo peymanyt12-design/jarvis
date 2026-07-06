@@ -11,7 +11,7 @@ from typing import Any, Dict
 
 from svga_studio.core.model import Keyframe, Layer, Project, Track
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 def _track_to_dict(track: Track) -> Dict[str, Any]:
@@ -34,9 +34,12 @@ def _layer_to_dict(layer: Layer) -> Dict[str, Any]:
         "image": base64.b64encode(layer.image_bytes).decode("ascii"),
         "tracks": {name: _track_to_dict(t) for name, t in layer.tracks.items()},
         "effects": layer.effects,
+        "role": layer.role,
     }
     if layer.frame_images:
         d["frame_images"] = [base64.b64encode(b).decode("ascii") for b in layer.frame_images]
+    if layer.original_image_bytes is not None:
+        d["original_image"] = base64.b64encode(layer.original_image_bytes).decode("ascii")
     return d
 
 
@@ -52,6 +55,11 @@ def project_to_dict(project: Project) -> Dict[str, Any]:
         "background": list(project.background),
         "loop": project.loop,
         "layers": [_layer_to_dict(l) for l in project.layers],
+        "history": project.history,
+        "original_image": (
+            base64.b64encode(project.original_image).decode("ascii")
+            if project.original_image is not None else None
+        ),
     }
 
 
@@ -86,9 +94,12 @@ def _layer_from_dict(d: Dict[str, Any]) -> Layer:
         layer_id=d.get("layer_id"),
         visible=d.get("visible", True),
         effects=d.get("effects", []),
+        role=d.get("role", ""),
     )
     if "frame_images" in d:
         layer.frame_images = [base64.b64decode(b) for b in d["frame_images"]]
+    if d.get("original_image"):
+        layer.original_image_bytes = base64.b64decode(d["original_image"])
     tracks = d.get("tracks", {})
     for name, td in tracks.items():
         layer.tracks[name] = _track_from_dict(td)
@@ -105,6 +116,9 @@ def project_from_dict(d: Dict[str, Any]) -> Project:
         background=tuple(d.get("background", [0, 0, 0, 0])),
         loop=d.get("loop", True),
     )
+    project.history = d.get("history", []) or []
+    if d.get("original_image"):
+        project.original_image = base64.b64decode(d["original_image"])
     for ld in d.get("layers", []):
         project.add_layer(_layer_from_dict(ld))
     return project
