@@ -10,6 +10,7 @@ from svga_studio.ai import background_removal as bg
 from svga_studio.ai import layer_separation as ls
 from svga_studio.ai import prompt_edit as pe
 from svga_studio.core.avatar_frame import (
+    fit_project_to_frame,
     fit_to_frame,
     hole_rect,
     new_avatar_frame_project,
@@ -101,6 +102,22 @@ def test_fit_to_frame_size_and_aspect():
     # a 2:1 image fit into a square leaves transparent top/bottom bands
     alpha = np.asarray(fitted)[..., 3]
     assert alpha[0, AVATAR_FRAME_SIZE // 2] == 0
+
+
+def test_fit_project_to_frame_fits_all_layers():
+    # Two full-canvas 1024x1024 layers (as produced by separation) must BOTH be
+    # resized to 300x300 so the multi-layer frame stays aligned.
+    proj = Project(width=1024, height=1024)
+    for name in ("frame", "logo"):
+        proj.add_layer(Layer(name, _png(Image.new("RGBA", (1024, 1024))), (1024, 1024)))
+    count = fit_project_to_frame(proj)
+    assert count == 2
+    assert (proj.width, proj.height) == (AVATAR_FRAME_SIZE, AVATAR_FRAME_SIZE)
+    for layer in proj.layers:
+        assert layer.source_size == (AVATAR_FRAME_SIZE, AVATAR_FRAME_SIZE)
+        assert layer.original_image_bytes is not None  # revertible
+        assert layer.tracks["x"].default == AVATAR_FRAME_SIZE / 2.0
+        assert layer.tracks["anchor_x"].default == AVATAR_FRAME_SIZE / 2.0
 
 
 # ------------------------------------------------------------- prompt editing

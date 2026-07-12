@@ -623,28 +623,22 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Removed background on '{layer.name}'")
 
     def ai_fit_avatar_frame(self):
-        from svga_studio.core.avatar_frame import fit_to_frame
+        from svga_studio.core.avatar_frame import fit_project_to_frame
         from svga_studio.core.model import AVATAR_FRAME_SIZE
-        layer = self.studio.selected_layer
-        if not layer or layer.frame_images:
-            QMessageBox.information(self, "Fit Avatar Frame", "Select a still layer.")
+        # Fit the WHOLE frame (all still layers together) so multi-layer frames
+        # stay aligned; fitting only the selected layer would leave the rest at
+        # their original size and break the composition.
+        if not any(not ly.frame_images for ly in self.studio.project.layers):
+            QMessageBox.information(self, "Fit Avatar Frame", "No still layers to fit.")
             return
-        img = Image.open(io.BytesIO(layer.image_bytes)).convert("RGBA")
         self.studio.snapshot()
-        fitted = fit_to_frame(img)
-        layer.preserve_original()
-        layer.image_bytes = self._png(fitted)
-        layer.source_size = fitted.size
-        layer.tracks["anchor_x"].default = fitted.size[0] / 2.0
-        layer.tracks["anchor_y"].default = fitted.size[1] / 2.0
-        layer.tracks["x"].default = AVATAR_FRAME_SIZE / 2.0
-        layer.tracks["y"].default = AVATAR_FRAME_SIZE / 2.0
-        self.studio.project.width = AVATAR_FRAME_SIZE
-        self.studio.project.height = AVATAR_FRAME_SIZE
+        count = fit_project_to_frame(self.studio.project, AVATAR_FRAME_SIZE)
         self.studio.project.log_operation("fit_avatar_frame")
         self.studio.commit()
         self._refresh_all()
-        self.statusBar().showMessage("Fitted to 300×300 avatar frame")
+        self.statusBar().showMessage(
+            f"Fitted {count} layer(s) to "
+            f"{AVATAR_FRAME_SIZE}×{AVATAR_FRAME_SIZE} avatar frame")
 
     def project_settings(self):
         from svga_studio.ui.dialogs import ProjectSettingsDialog
